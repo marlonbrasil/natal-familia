@@ -2512,6 +2512,7 @@ Quem é mais provável de ser o último a ir embora?`;
 
 const LS_HOST = 'natalFamilia.host.v2', LS_PLAYER = 'natalFamilia.player.v1';
 const LETRAS = ['A','B','C','D'];
+const VERSAO = 4;  /* muda a cada publicação: o QR leva o celular sempre à versão nova */
 /* servidor PeerJS alternativo (só para testes): ?peerhost=localhost&peerport=9000 */
 const PEER_OPTS = (() => { const q = new URLSearchParams(location.search), h = q.get('peerhost'); return h ? { host: h, port: +q.get('peerport') || 9000, path: '/', secure: false } : {} })();
 
@@ -2579,7 +2580,7 @@ function startHost() {
   const ensaio = params.has('ensaio');
   const conns = new Map();       // conn -> nome
   let peer, peerOk = false, timer;
-  const joinUrl = () => location.origin + location.pathname + '?sala=' + encodeURIComponent(S.room) + (PEER_OPTS.host ? '&peerhost=' + PEER_OPTS.host + '&peerport=' + PEER_OPTS.port : '');
+  const joinUrl = () => location.origin + location.pathname + '?sala=' + encodeURIComponent(S.room) + '&v=' + VERSAO + (PEER_OPTS.host ? '&peerhost=' + PEER_OPTS.host + '&peerport=' + PEER_OPTS.port : '');
   const persist = () => { if (!params.has('mock')) save(LS_HOST, S) };
   const curQ = () => S.qs[S.i];
   const answers = () => { const q = curQ(); return q ? (S.ans[q.id] ||= {}) : {} };
@@ -2700,7 +2701,7 @@ function startHost() {
         <button id="bQr">QR Code</button>
         <button id="bEdit">Painel de controle</button>
         ${ensaio ? '<button id="bSim">Simular respostas</button>' : ''}
-        <span class="st" id="st"></span>
+        <span class="st" id="st"></span><span class="st" style="margin-left:0">v${VERSAO}</span>
       </nav></div>
       ${S.phase !== 'lobby' ? `<div class="minqr" aria-hidden="true">${qrSvg(joinUrl())}</div>` : ''}`;
   }
@@ -2898,9 +2899,10 @@ function startPlayer(room) {
 
   function render() {
     clearInterval(tick);
+    if (st && !P.name && $('#jf')) { setConn(online); return }  /* não apaga o que a pessoa está digitando */
     const me = st?.me || P.name;
     const head = `<header><h1 class="disp">Natal da Família</h1>${me ? `<span class="row" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">${audioOn() ? '' : '<button class="snd" id="snd">Ativar som</button>'}<button class="me" id="sair">${esc(me)} · trocar</button></span>` : ''}</header>`;
-    const foot = `<p class="conn ${online ? '' : 'bad'}" id="conn">${online ? 'Conectado ao telão' : 'Conectando ao telão…'}</p>`;
+    const foot = `<p class="conn ${online ? '' : 'bad'}" id="conn">${online ? 'Conectado ao telão' : 'Conectando ao telão…'} · v${VERSAO}</p>`;
     let body;
     if (!st) body = `<div class="card"><span class="disp">Só um instante</span><p class="sub">Procurando o telão. Confira se o jogo está aberto na TV.</p></div>`;
     else if (!P.name) body = `<h2>Qual é o seu nome?</h2><form id="jf" class="jf"><input id="nmIn" maxlength="24" autocomplete="given-name" autocapitalize="words" enterkeyhint="go" placeholder="Digite seu nome" aria-label="Seu nome" required><button class="cta">Entrar no jogo</button></form><p class="sub">Use o nome que a família conhece, ele aparece no telão.</p>`;

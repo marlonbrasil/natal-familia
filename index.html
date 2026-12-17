@@ -139,6 +139,10 @@ main{position:relative;z-index:1}
 .timer{font:800 22px Grandstander;color:var(--gold)}
 .conn{font-size:13px;color:var(--mute);text-align:center;margin-top:auto}
 .conn.bad{color:#ffb3b8}
+.jf{display:grid;gap:10px}
+.jf input{width:100%;font:700 22px Nunito,sans-serif;background:#fff;color:#0c3326;border:0;border-radius:14px;padding:14px 16px;min-height:58px}
+.jf input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.wait{color:var(--mute);font-weight:800;font-size:clamp(16px,1.6vw,30px);margin:0}
 .cta{background:var(--red);font-weight:900;font-size:19px;min-height:56px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}#snow{display:none}}
 </style>
@@ -2458,7 +2462,8 @@ var qrcode = function() {
 <script>
 {
 /* ================== CONFIGURAÇÃO PADRÃO ================== */
-const NOMES_PADRAO = `Luiz
+/* nomes usados só no modo de ensaio/teste */
+const NOMES_TESTE = `Luiz
 Ludmila
 Júnior
 Catarina
@@ -2520,6 +2525,7 @@ const rid = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abc
 const params = new URLSearchParams(location.search);
 const STAR = '<svg class="star" viewBox="0 0 100 100"><path fill="#ffc94a" d="M50 4l13 31 33 3-25 22 8 33-29-18-29 18 8-33L4 38l33-3z"/></svg>';
 
+const cleanName = s => String(s ?? '').replace(/[\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
 function parseNomes(txt) { return [...new Set(txt.split('\n').map(s => s.trim()).filter(Boolean))].slice(0, 60) }
 function parsePerguntas(txt) {
   return txt.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
@@ -2568,7 +2574,7 @@ addEventListener('pointerdown', unlockAudio, true); addEventListener('keydown', 
    =================================================================== */
 function startHost() {
   let S = load(LS_HOST);
-  if (!S || !S.room) S = { room: 'natal-familia-' + rid(6), nomes: parseNomes(NOMES_PADRAO), qs: parsePerguntas(PERGUNTAS_PADRAO), phase: 'lobby', i: -1, t0: 0, ans: {}, rev: [], joined: [], pts: {}, titles: {} };
+  if (!S || !S.room) S = { room: 'natal-familia-' + rid(6), qs: parsePerguntas(PERGUNTAS_PADRAO), phase: 'lobby', i: -1, t0: 0, ans: {}, rev: [], joined: [], pts: {}, titles: {} };
   S.rev ||= [];
   const ensaio = params.has('ensaio');
   const conns = new Map();       // conn -> nome
@@ -2606,7 +2612,7 @@ function startHost() {
 
   /* ----- estado enviado para cada celular ----- */
   function stateFor(name) {
-    const q = curQ(), base = { t: 'state', phase: S.phase, nomes: S.nomes, joined: S.joined, i: S.i, total: S.qs.length };
+    const q = curQ(), base = { t: 'state', phase: S.phase, joined: S.joined, i: S.i, total: S.qs.length };
     if (!name) return base;
     const rk = ranking(), pos = rk.findIndex(r => r[0] === name);
     Object.assign(base, { me: name, pts: S.pts[name] || 0, pos: pos + 1, of: rk.length, quiz: hasQuiz() });
@@ -2644,10 +2650,13 @@ function startHost() {
   }
   function onMsg(c, d) {
     if (!d || typeof d !== 'object') return;
-    if (d.t === 'join' && S.nomes.includes(d.name)) {
-      conns.set(c, d.name);
-      if (!S.joined.includes(d.name)) { S.joined.push(d.name); persist(); render() }
-      c.send(stateFor(d.name)); return;
+    if (d.t === 'join') {
+      const nm = cleanName(d.name); if (!nm) return;
+      const name = S.joined.find(n => n.toLocaleLowerCase('pt-BR') === nm.toLocaleLowerCase('pt-BR')) || nm;
+      conns.set(c, name);
+      if (!S.joined.includes(name)) { S.joined.push(name); persist(); if (S.phase === 'lobby') render(); else renderCount(); broadcast() }
+      else c.send(stateFor(name));
+      return;
     }
     const name = conns.get(c);
     if (d.t === 'ans' && name) { if (answer(name, d.i, d.v)) { c.send(stateFor(name)) } }
@@ -2657,7 +2666,7 @@ function startHost() {
     const q = curQ();
     if (S.phase !== 'ask' || i !== S.i || !q || answers()[name]) return false;
     if (q.type === 'quiz') { if (!(Number.isInteger(v) && v >= 0 && v < q.opts.length)) return false; }
-    else if (!S.nomes.includes(v)) return false;
+    else if (!S.joined.includes(v)) return false;
     answers()[name] = { v, ms: Date.now() - S.t0 };
     persist(); renderCount(); return true;
   }
@@ -2698,20 +2707,37 @@ function startHost() {
   function vLobby() {
     return `<div class="lobby">
       <div class="qrbox">${qrSvg(joinUrl())}<p>Escaneie para jogar</p></div>
-      <div><h2><b id="nj">${S.joined.length}</b> de ${S.nomes.length} já entraram</h2>
-      <div class="chips">${S.nomes.map(n => `<span class="chip ${S.joined.includes(n) ? 'on' : ''}">${esc(n)}</span>`).join('')}</div></div></div>`;
+      <div><h2>${S.joined.length ? `<b id="nj">${S.joined.length}</b> ${S.joined.length === 1 ? 'pessoa entrou' : 'pessoas entraram'}` : 'Ninguém entrou ainda'}</h2>
+      <div class="chips">${S.joined.map(n => `<span class="chip on pop">${esc(n)}</span>`).join('')}</div></div></div>`;
   }
   function vAsk() {
     const q = curQ();
     return `<div class="qnum">${q.type === 'quiz' ? 'Quiz · vale pontos' : 'Vote em alguém da família'}</div>
-      <div class="qwrap"><h2 class="qtext pop" ${q.type === 'quiz' ? 'style="font-size:clamp(30px,4vw,84px)"' : ''}>${esc(q.text)}</h2></div>
-      ${q.type === 'quiz' ? `<div class="opts">${q.opts.map((o, i) => `<div class="opt o${i}"><i>${LETRAS[i]}</i>${esc(o)}</div>`).join('')}</div>` : ''}
+      <div class="qwrap"><h2 class="qtext pop" style="font-size:clamp(30px,3.9vw,80px)">${esc(q.text)}</h2></div>
+      ${q.type === 'quiz' ? `<div class="opts">${q.opts.map((o, i) => `<div class="opt o${i}"><i>${LETRAS[i]}</i>${esc(o)}<span class="n" id="oc${i}">0</span></div>`).join('')}</div>` : '<div class="bars" id="live"></div>'}
       <div class="count" id="cnt"></div>`;
   }
   function renderCount() {
-    const e = $('#cnt'); if (!e || S.phase !== 'ask') return;
-    const a = answers(), n = Object.keys(a).length;
-    e.innerHTML = `<span class="big">${n} de ${S.joined.length} responderam</span><div class="dots">${S.joined.map(p => `<span class="dot ${a[p] ? 'on' : ''}">${esc(p)}</span>`).join('')}</div>`;
+    if (S.phase !== 'ask' || !curQ()) return;
+    const q = curQ(), a = answers(), n = Object.keys(a).length, e = $('#cnt');
+    if (e) e.innerHTML = `<span class="big">${n} de ${S.joined.length} ${n === 1 ? 'respondeu' : 'responderam'}</span>`;
+    if (q.type === 'quiz') q.opts.forEach((_, i) => { const x = $('#oc' + i); if (x) x.textContent = Object.values(a).filter(r => r.v === i).length });
+    else {
+      const live = $('#live'); if (!live) return;
+      const r = score(S.i), max = r.sorted[0]?.[1] || 1, top = r.sorted.slice(0, 6);
+      if (!top.length) { live.innerHTML = '<p class="wait">Os votos vão aparecendo aqui, ao vivo.</p>'; return }
+      live.querySelector('.wait')?.remove();
+      const keep = new Set(top.map(t => t[0]));
+      [...live.children].forEach(el => { if (!keep.has(el.dataset.n)) el.remove() });
+      top.forEach(([nm, c], idx) => {
+        let el = [...live.children].find(x => x.dataset.n === nm);
+        if (!el) { el = document.createElement('div'); el.className = 'bar'; el.dataset.n = nm; el.innerHTML = '<span></span><div class="tr"><div class="fl"></div></div><span></span>'; el.children[0].textContent = nm }
+        if (live.children[idx] !== el) live.insertBefore(el, live.children[idx] || null);
+        el.classList.toggle('top', r.winners.includes(nm));
+        el.children[2].textContent = c;
+        setTimeout(() => el.querySelector('.fl').style.width = (c / max * 100) + '%', 40);
+      });
+    }
     status(statusTxt);
   }
   function vReveal() {
@@ -2774,8 +2800,6 @@ function startHost() {
       <p>Edite, apague, mude a ordem ou crie perguntas. "Abrir agora" salva e manda aquela pergunta para o telão e os celulares na hora.</p>
       <div id="ql" class="ql"></div>
       <div class="row"><button id="add">+ Nova pergunta</button></div>
-      <h2 style="font-size:22px">Nomes da família</h2><p>Um nome por linha.</p>
-      <textarea id="tn" rows="8" aria-label="Nomes">${esc(S.nomes.join('\n'))}</textarea>
       <div class="row"><button id="rs">Zerar o jogo</button></div>
       <p>Salvar mantém os votos e quem já entrou. "Zerar o jogo" apaga votos e pontos e volta para a tela do QR Code.</p></div>`);
     const ql = $('#ql');
@@ -2792,7 +2816,7 @@ function startHost() {
     });
     $('#add').onclick = () => { D.push({ id: rid(8), type: 'vote', text: 'Quem é mais provável de ', opts: ['', '', '', ''], correct: 0 }); draw(); const inp = ql.lastElementChild.querySelector('.qt'); inp.focus(); inp.setSelectionRange(99, 99); inp.scrollIntoView({ block: 'center' }) };
     function commit() {
-      const ns = parseNomes($('#tn').value), curId = curQ()?.id;
+      const curId = curQ()?.id;
       const qs = D.filter(q => q.text.trim()).map(q => {
         const text = q.text.trim();
         if (q.type !== 'quiz') return { id: q.id, type: 'vote', text };
@@ -2801,8 +2825,7 @@ function startHost() {
         const c = keep.findIndex(x => x[1] === q.correct);
         return { id: q.id, type: 'quiz', text, opts: keep.map(x => x[0]), correct: Math.max(0, c) };
       });
-      if (!ns.length) { $('#tn').focus(); return false }
-      S.qs = qs; S.nomes = ns; S.joined = S.joined.filter(n => ns.includes(n));
+      S.qs = qs;
       const ni = S.qs.findIndex(q => q.id === curId);
       if (ni >= 0) S.i = ni;
       else if (S.phase === 'ask' || S.phase === 'reveal') { S.i = Math.min(S.i, S.qs.length) - 1; S.phase = S.i >= 0 ? 'board' : 'lobby' }
@@ -2814,9 +2837,9 @@ function startHost() {
     $('#rs').onclick = e => { if (!arm) { arm = true; e.target.textContent = 'Toque de novo para zerar'; return } Object.assign(S, { phase: 'lobby', i: -1, ans: {}, rev: [], pts: {}, titles: {}, joined: ensaio ? S.joined : [...new Set([...conns.values()].filter(Boolean))] }); persist(); closeModal(); render(); broadcast() };
   }
   function simulate() {
-    for (const n of S.nomes) if (!S.joined.includes(n) && Math.random() < .85) S.joined.push(n);
+    for (const n of parseNomes(NOMES_TESTE)) if (!S.joined.includes(n) && Math.random() < .85) S.joined.push(n);
     const q = curQ();
-    if (S.phase === 'ask' && q) for (const n of S.joined) if (!answers()[n] && Math.random() < .9) answers()[n] = { v: q.type === 'quiz' ? (Math.random() < .55 ? q.correct : Math.floor(Math.random() * q.opts.length)) : S.nomes[Math.floor(Math.random() ** 2 * 6)], ms: 0 };
+    if (S.phase === 'ask' && q) for (const n of S.joined) if (!answers()[n] && Math.random() < .9) answers()[n] = { v: q.type === 'quiz' ? (Math.random() < .55 ? q.correct : Math.floor(Math.random() * q.opts.length)) : S.joined[Math.floor(Math.random() ** 2 * Math.min(6, S.joined.length))], ms: 0 };
     persist(); render();
   }
   addEventListener('keydown', e => {
@@ -2829,7 +2852,7 @@ function startHost() {
   });
   // envia o tempo atualizado de vez em quando, caso algum celular tenha chegado atrasado
   if (params.has('mock')) {   /* telão de teste: ?mock=lobby|ask|ask2|reveal|reveal2|board|end */
-    const m = params.get('mock'); S = { ...S, room: 'natal-familia-teste', phase: 'lobby', i: -1, ans: {}, joined: S.nomes.slice(0, 15), pts: {}, titles: {} };
+    const m = params.get('mock'); S = { ...S, room: 'natal-familia-teste', phase: 'lobby', i: -1, ans: {}, joined: parseNomes(NOMES_TESTE).slice(0, 15), pts: {}, titles: {} };
     const steps = { ask: 1, reveal: 2, ask2: 5, reveal2: 6, board: 8, end: 41 }[m] || 0;
     for (let k = 0; k < steps; k++) { if (S.phase === 'ask') simulate(); next() }
     if (S.phase === 'ask') simulate();
@@ -2862,7 +2885,7 @@ function startPlayer(room) {
     try { conn?.close() } catch {}
     conn = peer.connect(room, { reliable: true });
     conn.on('open', () => { setConn(true); if (P.name) conn.send({ t: 'join', name: P.name }); if (pending) send(pending) });
-    conn.on('data', d => { if (d && d.t === 'state') { const key = st0Key(d); if (key && key !== lastKey && d.me) { chime(); try { navigator.vibrate?.([180, 80, 180]) } catch {} } lastKey = key; st = d; if (P.name && !st.me && st.nomes.includes(P.name)) conn.send({ t: 'join', name: P.name }); if (st.me && pending && st.mine != null) pending = null; render() } });
+    conn.on('data', d => { if (d && d.t === 'state') { const key = st0Key(d); if (key && key !== lastKey && d.me) { chime(); try { navigator.vibrate?.([180, 80, 180]) } catch {} } lastKey = key; st = d; if (P.name && !st.me) conn.send({ t: 'join', name: P.name }); if (st.me && st.me !== P.name) { P.name = st.me; save(LS_PLAYER, P) } if (st.me && pending && st.mine != null) pending = null; render() } });
     conn.on('close', () => { setConn(false); retryLater() });
     conn.on('error', () => { setConn(false); retryLater() });
   }
@@ -2880,7 +2903,7 @@ function startPlayer(room) {
     const foot = `<p class="conn ${online ? '' : 'bad'}" id="conn">${online ? 'Conectado ao telão' : 'Conectando ao telão…'}</p>`;
     let body;
     if (!st) body = `<div class="card"><span class="disp">Só um instante</span><p class="sub">Procurando o telão. Confira se o jogo está aberto na TV.</p></div>`;
-    else if (!P.name) body = `<h2>Quem é você?</h2><div class="grid">${st.nomes.map(n => `<button class="nm ${st.joined.includes(n) ? 'taken' : ''}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div><p class="sub">Nomes em cinza já entraram em outro celular.</p>`;
+    else if (!P.name) body = `<h2>Qual é o seu nome?</h2><form id="jf" class="jf"><input id="nmIn" maxlength="24" autocomplete="given-name" autocapitalize="words" enterkeyhint="go" placeholder="Digite seu nome" aria-label="Seu nome" required><button class="cta">Entrar no jogo</button></form><p class="sub">Use o nome que a família conhece, ele aparece no telão.</p>`;
     else if (st.phase === 'lobby' || !st.q) body = `<div class="card">${STAR}<span class="disp">Oi, ${esc(me)}!</span><p class="sub">Você está no jogo. Olhe para o telão, já vai começar.</p><p class="sub">Deixe o som do celular ligado: ele toca um sininho quando abrir uma pergunta.</p></div>`;
     else if (st.phase === 'ask') {
       const q = st.q, done = st.mine != null;
@@ -2889,7 +2912,7 @@ function startPlayer(room) {
         : `<p class="sub">Pergunta ${st.i + 1} de ${st.total}</p><h2 class="q">${esc(q.text)}</h2><div style="display:grid;gap:10px">${q.opts.map((o, i) => `<button class="popt o${i}" data-v="${i}"><i>${LETRAS[i]}</i>${esc(o)}</button>`).join('')}</div>`;
       else body = done
         ? `<div class="card"><span class="disp">Voto: ${esc(st.mine)}</span><p class="sub">Aguarde o resultado no telão.</p></div>`
-        : `<p class="sub">Pergunta ${st.i + 1} de ${st.total}</p><h2 class="q">${esc(q.text)}</h2><div class="grid">${st.nomes.map(n => `<button class="nm" data-vn="${esc(n)}">${esc(n)}</button>`).join('')}</div>`;
+        : `<p class="sub">Pergunta ${st.i + 1} de ${st.total}</p><h2 class="q">${esc(q.text)}</h2><div class="grid">${[...st.joined].sort((x, y) => x.localeCompare(y, 'pt-BR')).map(n => `<button class="nm" data-vn="${esc(n)}">${esc(n)}</button>`).join('')}</div>`;
     }
     else if (st.phase === 'reveal') {
       const q = st.q;
@@ -2901,7 +2924,7 @@ function startPlayer(room) {
     if (st && P.name && st.me && st.quiz) body += `<p class="sub" style="text-align:center">Você: ${st.pts} pontos · ${st.pos}º de ${st.of}</p>`;
     app.innerHTML = `<div class="ph">${head}${body}${foot}</div>`;
 
-    app.querySelectorAll('[data-n]').forEach(b => b.onclick = () => choose(b.dataset.n));
+    const jf = $('#jf'); if (jf) jf.onsubmit = e => { e.preventDefault(); const v = cleanName($('#nmIn').value); if (v) choose(v); else $('#nmIn').focus() };
     app.querySelectorAll('[data-vn]').forEach(b => b.onclick = () => vote(b.dataset.vn));
     app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => vote(+b.dataset.v));
     const sb = $('#snd'); if (sb) sb.onclick = () => { unlockAudio(); setTimeout(() => { chime(); render() }, 80) };
@@ -2910,9 +2933,9 @@ function startPlayer(room) {
   render();
   /* modo de teste: ?sala=x&mock=fase */
   if (params.has('mock')) {
-    const m = params.get('mock'), nomes = parseNomes(NOMES_PADRAO), qs = parsePerguntas(PERGUNTAS_PADRAO);
+    const m = params.get('mock'), nomes = parseNomes(NOMES_TESTE), qs = parsePerguntas(PERGUNTAS_PADRAO);
     P.name = m === 'nomes' ? null : 'Marlon'; online = true;
-    st = { t: 'state', phase: m === 'nomes' ? 'lobby' : m.replace(/\d/, ''), nomes, joined: nomes.slice(0, 7), i: 2, total: 20, me: P.name, pts: 1340, pos: 3, of: 18 };
+    st = { t: 'state', phase: m === 'nomes' ? 'lobby' : m.replace(/\d/, ''), joined: nomes.slice(0, 7), i: 2, total: 20, me: P.name, pts: 1340, pos: 3, of: 18 };
     if (m.startsWith('ask') || m.startsWith('reveal')) { st.q = m.endsWith('2') ? qs[2] : qs[0]; st.mine = m.startsWith('reveal') ? (m.endsWith('2') ? 2 : 'Dida') : null; st.correct = 2; st.gained = 812; st.winners = ['Dida']; }
     render(); return;
   }

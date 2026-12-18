@@ -142,6 +142,8 @@ main{position:relative;z-index:1}
 .jf{display:grid;gap:10px}
 .jf input{width:100%;font:700 22px Nunito,sans-serif;background:#fff;color:#0c3326;border:0;border-radius:14px;padding:14px 16px;min-height:58px}
 .jf input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.err{margin:0;background:#ffe3e5;color:#7a0d17;border-radius:12px;padding:10px 12px;font-weight:800}
+button.chip{min-height:0;cursor:pointer}
 .wait{color:var(--mute);font-weight:800;font-size:clamp(16px,1.6vw,30px);margin:0}
 .cta{background:var(--red);font-weight:900;font-size:19px;min-height:56px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}#snow{display:none}}
@@ -2512,7 +2514,7 @@ Quem é mais provável de ser o último a ir embora?`;
 
 const LS_HOST = 'natalFamilia.host.v2', LS_PLAYER = 'natalFamilia.player.v1';
 const LETRAS = ['A','B','C','D'];
-const VERSAO = 4;  /* muda a cada publicação: o QR leva o celular sempre à versão nova */
+const VERSAO = 5;  /* muda a cada publicação: o QR leva o celular sempre à versão nova */
 /* servidor PeerJS alternativo (só para testes): ?peerhost=localhost&peerport=9000 */
 const PEER_OPTS = (() => { const q = new URLSearchParams(location.search), h = q.get('peerhost'); return h ? { host: h, port: +q.get('peerport') || 9000, path: '/', secure: false } : {} })();
 
@@ -2576,7 +2578,7 @@ addEventListener('pointerdown', unlockAudio, true); addEventListener('keydown', 
 function startHost() {
   let S = load(LS_HOST);
   if (!S || !S.room) S = { room: 'natal-familia-' + rid(6), qs: parsePerguntas(PERGUNTAS_PADRAO), phase: 'lobby', i: -1, t0: 0, ans: {}, rev: [], joined: [], pts: {}, titles: {} };
-  S.rev ||= [];
+  S.rev ||= []; S.cids ||= {}; S.owner ||= {};
   const ensaio = params.has('ensaio');
   const conns = new Map();       // conn -> nome
   let peer, peerOk = false, timer;
@@ -2653,15 +2655,19 @@ function startHost() {
     if (!d || typeof d !== 'object') return;
     if (d.t === 'join') {
       const nm = cleanName(d.name); if (!nm) return;
-      const name = S.joined.find(n => n.toLocaleLowerCase('pt-BR') === nm.toLocaleLowerCase('pt-BR')) || nm;
+      const cid = typeof d.cid === 'string' ? d.cid.slice(0, 40) : '';
+      let name = S.joined.find(n => n.toLocaleLowerCase('pt-BR') === nm.toLocaleLowerCase('pt-BR')) || nm;
+      if (cid && S.cids[cid] && S.joined.includes(S.cids[cid])) name = S.cids[cid];        /* este celular já tem nome: não troca */
+      else if (S.owner[name] && S.owner[name] !== cid) { c.send({ t: 'taken', name }); return }  /* nome de outra pessoa */
+      if (cid) { S.cids[cid] = name; S.owner[name] = cid }
       conns.set(c, name);
+      persist();
       if (!S.joined.includes(name)) { S.joined.push(name); persist(); if (S.phase === 'lobby') render(); else renderCount(); broadcast() }
       else c.send(stateFor(name));
       return;
     }
     const name = conns.get(c);
     if (d.t === 'ans' && name) { if (answer(name, d.i, d.v)) { c.send(stateFor(name)) } }
-    if (d.t === 'leave') { conns.set(c, null); c.send(stateFor(null)) }
   }
   function answer(name, i, v) {
     const q = curQ();
@@ -2801,6 +2807,8 @@ function startHost() {
       <p>Edite, apague, mude a ordem ou crie perguntas. "Abrir agora" salva e manda aquela pergunta para o telão e os celulares na hora.</p>
       <div id="ql" class="ql"></div>
       <div class="row"><button id="add">+ Nova pergunta</button></div>
+      <h2 style="font-size:22px">Jogadores</h2><p>Cada celular fica preso a um nome e vota uma vez por pergunta. Se alguém trocar de celular ou entrar com o nome errado, remova aqui e a pessoa entra de novo.</p>
+      <div class="chips" id="pl"></div>
       <div class="row"><button id="rs">Zerar o jogo</button></div>
       <p>Salvar mantém os votos e quem já entrou. "Zerar o jogo" apaga votos e pontos e volta para a tela do QR Code.</p></div>`);
     const ql = $('#ql');
@@ -2832,10 +2840,24 @@ function startHost() {
       else if (S.phase === 'ask' || S.phase === 'reveal') { S.i = Math.min(S.i, S.qs.length) - 1; S.phase = S.i >= 0 ? 'board' : 'lobby' }
       recompute(); persist(); render(); broadcast(); return true;
     }
+    const drawPl = () => { $('#pl').innerHTML = S.joined.length ? S.joined.map((n, k) => `<button class="chip on" data-p="${k}" aria-label="Remover ${esc(n)}">${esc(n)} ×</button>`).join('') : '<p>Ninguém entrou ainda.</p>' };
+    drawPl();
+    $('#pl').onclick = e => {
+      const b = e.target.closest('[data-p]'); if (!b) return;
+      if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Remover ' + S.joined[+b.dataset.p] + '?'; return }
+      const n = S.joined[+b.dataset.p]; kick(n); drawPl();
+    };
     $('#cl').onclick = closeModal;
     $('#sv').onclick = () => { if (commit()) closeModal() };
     let arm = false;
     $('#rs').onclick = e => { if (!arm) { arm = true; e.target.textContent = 'Toque de novo para zerar'; return } Object.assign(S, { phase: 'lobby', i: -1, ans: {}, rev: [], pts: {}, titles: {}, joined: ensaio ? S.joined : [...new Set([...conns.values()].filter(Boolean))] }); persist(); closeModal(); render(); broadcast() };
+  }
+  function kick(n) {
+    S.joined = S.joined.filter(x => x !== n);
+    for (const [k, v] of Object.entries(S.cids)) if (v === n) delete S.cids[k];
+    delete S.owner[n];
+    for (const [c, v] of conns) if (v === n) { conns.set(c, null); try { c.send({ t: 'kicked' }) } catch {} }
+    persist(); if (S.phase === 'lobby') render(); else renderCount(); broadcast();
   }
   function simulate() {
     for (const n of parseNomes(NOMES_TESTE)) if (!S.joined.includes(n) && Math.random() < .85) S.joined.push(n);
@@ -2868,6 +2890,8 @@ function startHost() {
 function startPlayer(room) {
   const P = load(LS_PLAYER) || {};
   if (P.room !== room) { P.room = room; P.name = null }
+  let CID = load('natalFamilia.cid'); if (typeof CID !== 'string') { CID = rid(12); save('natalFamilia.cid', CID) }
+  let erro = '';
   let st = null, conn = null, peer = null, online = false, pending = null, tick, retry, lastKey = '';
   const st0Key = d => d.phase === 'ask' && d.q ? d.i + '|' + d.q.text : '';
 
@@ -2885,8 +2909,8 @@ function startPlayer(room) {
   function openConn() {
     try { conn?.close() } catch {}
     conn = peer.connect(room, { reliable: true });
-    conn.on('open', () => { setConn(true); if (P.name) conn.send({ t: 'join', name: P.name }); if (pending) send(pending) });
-    conn.on('data', d => { if (d && d.t === 'state') { const key = st0Key(d); if (key && key !== lastKey && d.me) { chime(); try { navigator.vibrate?.([180, 80, 180]) } catch {} } lastKey = key; st = d; if (P.name && !st.me) conn.send({ t: 'join', name: P.name }); if (st.me && st.me !== P.name) { P.name = st.me; save(LS_PLAYER, P) } if (st.me && pending && st.mine != null) pending = null; render() } });
+    conn.on('open', () => { setConn(true); if (P.name) conn.send({ t: 'join', name: P.name, cid: CID }); if (pending) send(pending) });
+    conn.on('data', d => { if (d && (d.t === 'taken' || d.t === 'kicked')) { erro = d.t === 'taken' ? `Já tem alguém jogando como “${cleanName(d.name)}”. Se for você, peça para quem controla o telão liberar o nome, ou digite um nome diferente.` : 'Seu nome foi removido do jogo. Digite seu nome para entrar de novo.'; P.name = null; save(LS_PLAYER, P); if (st) st.me = null; $('#jf')?.remove(); render(); return } if (d && d.t === 'state') { const key = st0Key(d); if (key && key !== lastKey && d.me) { chime(); try { navigator.vibrate?.([180, 80, 180]) } catch {} } lastKey = key; st = d; if (P.name && !st.me) conn.send({ t: 'join', name: P.name, cid: CID }); if (st.me && st.me !== P.name) { P.name = st.me; save(LS_PLAYER, P) } if (st.me && pending && st.mine != null) pending = null; render() } });
     conn.on('close', () => { setConn(false); retryLater() });
     conn.on('error', () => { setConn(false); retryLater() });
   }
@@ -2894,18 +2918,18 @@ function startPlayer(room) {
   function setConn(v) { online = v; const e = $('#conn'); if (e) { e.textContent = v ? 'Conectado ao telão' : 'Conectando ao telão…'; e.classList.toggle('bad', !v) } }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !(conn && conn.open)) connect() });
 
-  function choose(name) { P.name = name; save(LS_PLAYER, P); send({ t: 'join', name }); render(); setTimeout(render, 250) }
+  function choose(name) { erro = ''; P.name = name; save(LS_PLAYER, P); send({ t: 'join', name, cid: CID }); render(); setTimeout(render, 250) }
   function vote(v) { pending = { t: 'ans', i: st.i, v }; st.mine = v; send(pending); render() }
 
   function render() {
     clearInterval(tick);
     if (st && !P.name && $('#jf')) { setConn(online); return }  /* não apaga o que a pessoa está digitando */
     const me = st?.me || P.name;
-    const head = `<header><h1 class="disp">Natal da Família</h1>${me ? `<span class="row" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">${audioOn() ? '' : '<button class="snd" id="snd">Ativar som</button>'}<button class="me" id="sair">${esc(me)} · trocar</button></span>` : ''}</header>`;
+    const head = `<header><h1 class="disp">Natal da Família</h1>${me ? `<span class="row" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">${audioOn() ? '' : '<button class="snd" id="snd">Ativar som</button>'}<span class="me">${esc(me)}</span></span>` : ''}</header>`;
     const foot = `<p class="conn ${online ? '' : 'bad'}" id="conn">${online ? 'Conectado ao telão' : 'Conectando ao telão…'} · v${VERSAO}</p>`;
     let body;
     if (!st) body = `<div class="card"><span class="disp">Só um instante</span><p class="sub">Procurando o telão. Confira se o jogo está aberto na TV.</p></div>`;
-    else if (!P.name) body = `<h2>Qual é o seu nome?</h2><form id="jf" class="jf"><input id="nmIn" maxlength="24" autocomplete="given-name" autocapitalize="words" enterkeyhint="go" placeholder="Digite seu nome" aria-label="Seu nome" required><button class="cta">Entrar no jogo</button></form><p class="sub">Use o nome que a família conhece, ele aparece no telão.</p>`;
+    else if (!P.name) body = `<h2>Qual é o seu nome?</h2><form id="jf" class="jf"><input id="nmIn" maxlength="24" autocomplete="given-name" autocapitalize="words" enterkeyhint="go" placeholder="Digite seu nome" aria-label="Seu nome" required><button class="cta">Entrar no jogo</button></form>${erro ? `<p class="err">${esc(erro)}</p>` : ''}<p class="sub">Use o nome que a família conhece, ele aparece no telão. Depois de entrar não dá para trocar.</p>`;
     else if (st.phase === 'lobby' || !st.q) body = `<div class="card">${STAR}<span class="disp">Oi, ${esc(me)}!</span><p class="sub">Você está no jogo. Olhe para o telão, já vai começar.</p><p class="sub">Deixe o som do celular ligado: ele toca um sininho quando abrir uma pergunta.</p></div>`;
     else if (st.phase === 'ask') {
       const q = st.q, done = st.mine != null;
@@ -2930,7 +2954,6 @@ function startPlayer(room) {
     app.querySelectorAll('[data-vn]').forEach(b => b.onclick = () => vote(b.dataset.vn));
     app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => vote(+b.dataset.v));
     const sb = $('#snd'); if (sb) sb.onclick = () => { unlockAudio(); setTimeout(() => { chime(); render() }, 80) };
-    const s = $('#sair'); if (s) s.onclick = () => { P.name = null; save(LS_PLAYER, P); send({ t: 'leave' }); if (st) st.me = null; render() };
   }
   render();
   /* modo de teste: ?sala=x&mock=fase */
